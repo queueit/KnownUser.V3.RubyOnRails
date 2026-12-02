@@ -4,46 +4,104 @@ on:
   push:
     branches:
       - master
+  # Dry run: on pull requests only the build job runs (tests, gem build, smoke test).
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Releases run one at a time. Pull request runs only queue with runs for the same ref.
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  create-release:
-    name: Create GitHub Release
+  build:
+    name: Test and build gem
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      gem_file: ${{ steps.build.outputs.gem_file }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - name: Extract SDK version from Ruby file
-        id: extract_version
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: '3.4'
+
+      - name: Install dependencies
+        run: bundle install
+
+      # bundle exec (not plain ruby) so that gems Ruby 3.4 no longer loads by default are caught.
+      - name: Run tests
+        run: bundle exec ruby test/test_queueit_knownuserv3.rb
+
+      - name: Build gem
+        id: build
         run: |
-          # Extract SDK version from Ruby file
-          SDK_VERSION=$(ruby -e "
+          VERSION=$(ruby -e "
             require './lib/queueit_knownuserv3/user_in_queue_service'
             puts QueueIt::UserInQueueService::SDK_VERSION_NO
           ")
-
-          if [ -z \"$SDK_VERSION\" ]; then
-            echo \"Error: Could not extract SDK version.\"
+          if [ -z "$VERSION" ]; then
+            echo "Error: Could not extract SDK version."
             exit 1
           fi
+          gem build queueit_knownuserv3.gemspec
+          GEM_FILE="queueit_knownuserv3-${VERSION}.gem"
+          test -f "$GEM_FILE"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "gem_file=$GEM_FILE" >> "$GITHUB_OUTPUT"
 
-          # Generate a build suffix with date + commit SHA short
-          BUILD_DATE=$(date +%Y%m%d)
-          SHORT_SHA=$(echo $GITHUB_SHA | cut -c1-7)
-          BUILD_SUFFIX=\"$BUILD_DATE-$SHORT_SHA\"
+      # Installs the built gem on its own, with Bundler active, the way an app would use it.
+      - name: Smoke test the built gem
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          GEM_FILE: ${{ steps.build.outputs.gem_file }}
+        run: |
+          SMOKE_DIR=$(mktemp -d)
+          cp "$GEM_FILE" "$SMOKE_DIR/"
+          cd "$SMOKE_DIR" || exit 1
+          unset BUNDLE_GEMFILE
+          export GEM_HOME="$SMOKE_DIR/gems" GEM_PATH="$SMOKE_DIR/gems"
+          gem install --local --no-document "./$GEM_FILE"
+          printf "source 'https://rubygems.org'\ngem 'queueit_knownuserv3', '%s'\n" "$VERSION" > Gemfile
+          bundle install --local
+          bundle exec ruby -e 'require "queueit_knownuserv3"; puts QueueIt::UserInQueueService::SDK_VERSION'
 
-          echo "SDK_VERSION=$SDK_VERSION" >> $GITHUB_ENV
-          echo "BUILD_SUFFIX=$BUILD_SUFFIX" >> $GITHUB_ENV
-          echo "VERSION_TAG=$SDK_VERSION" >> $GITHUB_ENV
+      - name: Upload gem
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gem
+          path: ${{ steps.build.outputs.gem_file }}
+          if-no-files-found: error
+          retention-days: 7
 
-          echo "Extracted SDK Version: $SDK_VERSION"
-          echo "Build Suffix: $BUILD_SUFFIX"
-          echo "Full Tag: $SDK_VERSION-$BUILD_SUFFIX"
+  create-release:
+    name: Create GitHub Release
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      VERSION_TAG: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Find the PR associated with this commit (merge, squash or rebase)
       - name: Get PR for this commit
         id: pr
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const {owner, repo} = context.repo;
@@ -67,44 +125,58 @@ jobs:
               core.setOutput('body', pr.body ?? '');
             }
 
-      # Prepare PR body for release notes
-      - name: Write PR body to file
+      # Release notes come from the PR body. Fall back to a short text if there is none
+      # (for example when the change was pushed to master without a pull request).
+      - name: Write release notes to file
+        env:
+          PR_BODY: ${{ steps.pr.outputs.body }}
         run: |
-          cat <<'EOF' > pr_body.md
-          ${{ steps.pr.outputs.body }}
-          EOF
+          if [ -n "$PR_BODY" ]; then
+            printf '%s\n' "$PR_BODY" > pr_body.md
+          else
+            printf 'Release %s\n\nNo pull request was associated with this commit, so there are no release notes.\n' "$VERSION_TAG" > pr_body.md
+          fi
 
       - name: Create release asset archive
         run: |
           mkdir -p release-assets
-          tar -czf "release-assets/ruby-connector-${{ env.VERSION_TAG }}.tar.gz" \
+          tar -czf "release-assets/ruby-connector-${VERSION_TAG}.tar.gz" \
             lib/ \
             test/ \
             bin/ \
             *.gemspec \
             Gemfile \
             Rakefile \
-            README.md
+            README.md \
+            LICENSE
 
       - name: Show debug release variables
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
         run: |
-          echo "SDK_VERSION: ${{ env.SDK_VERSION }}"
-          echo "BUILD_SUFFIX: ${{ env.BUILD_SUFFIX }}"
-          echo "VERSION_TAG: ${{ env.VERSION_TAG }}"
-          echo "PR_NUMBER: ${{ steps.pr.outputs.number }}"
-          echo "PR_TITLE:  ${{ steps.pr.outputs.title }}"
-          echo "RELEASE_NAME: ${{ env.RELEASE_NAME }}"
-          echo "Asset path: release-assets/ruby-connector-${{ env.VERSION_TAG }}.tar.gz"
+          echo "VERSION_TAG: $VERSION_TAG"
+          echo "PR_NUMBER: $PR_NUMBER"
+          echo "PR_TITLE:  $PR_TITLE"
+          echo "Asset path: release-assets/ruby-connector-${VERSION_TAG}.tar.gz"
 
+      # Idempotent so a re-run after a failed publish-gem does not fail here: an existing tag
+      # on this commit is kept, a tag on a different commit is an error (bump the version).
       - name: Create Git tag
         run: |
-          git config user.name "$QUEUEIT_GITHUB_NAME"
-          git config user.email "$QUEUEIT_GITHUB_EMAIL"
-          git tag "${{ env.VERSION_TAG }}"
-          git push origin "${{ env.VERSION_TAG }}"
+          REMOTE_TAG_SHA=$(git ls-remote origin "refs/tags/${VERSION_TAG}" "refs/tags/${VERSION_TAG}^{}" | tail -n 1 | cut -f1)
+          if [ -z "$REMOTE_TAG_SHA" ]; then
+            git tag "$VERSION_TAG"
+            git push origin "$VERSION_TAG"
+          elif [ "$REMOTE_TAG_SHA" = "$GITHUB_SHA" ]; then
+            echo "Tag $VERSION_TAG already exists on this commit, skipping."
+          else
+            echo "Error: tag $VERSION_TAG already exists on $REMOTE_TAG_SHA, not on $GITHUB_SHA. Bump the SDK version."
+            exit 1
+          fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ env.VERSION_TAG }}
           name: ${{ env.VERSION_TAG }}
@@ -116,4 +188,52 @@ jobs:
           echo "Release creation completed. Check:"
           echo "- Tags: https://github.com/${{ github.repository }}/tags"
           echo "- Releases: https://github.com/${{ github.repository }}/releases"
-          echo "- Latest Release: https://github.com/${{ github.repository }}/releases/tag/${{ env.VERSION_TAG }}"
+          echo "- Latest Release: https://github.com/${{ github.repository }}/releases/tag/${VERSION_TAG}"
+
+  publish-gem:
+    name: Publish gem to rubygems.org
+    needs: [build, create-release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # Must match the environment configured on the trusted publisher at rubygems.org.
+    # Configure required reviewers on this environment to gate the (irreversible) push.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: '3.4'
+
+      # The exact gem that was tested and smoke tested in the build job.
+      - name: Download gem
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gem
+
+      # Lets a re-run skip the push when this version is already on rubygems.org.
+      - name: Check whether this version is already published
+        id: published
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          STATUS=$(curl -s --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' "https://rubygems.org/api/v2/rubygems/queueit_knownuserv3/versions/${VERSION}.json")
+          case "$STATUS" in
+            200) echo "already_published=true" >> "$GITHUB_OUTPUT"; echo "Version $VERSION is already on rubygems.org, skipping." ;;
+            404) echo "already_published=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Error: unexpected HTTP $STATUS from rubygems.org"; exit 1 ;;
+          esac
+
+      # Trusted publishing: exchanges the GitHub OIDC token for a short-lived RubyGems credential.
+      # Pinned to v2.2.0.
+      - name: Configure RubyGems credentials
+        if: steps.published.outputs.already_published == 'false'
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+
+      - name: Push gem
+        if: steps.published.outputs.already_published == 'false'
+        env:
+          GEM_FILE: ${{ needs.build.outputs.gem_file }}
+        run: gem push "$GEM_FILE"
