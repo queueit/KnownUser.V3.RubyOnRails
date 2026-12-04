@@ -19,15 +19,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The test suite on every Ruby the gem allows (required_ruby_version in the gemspec is >= 3.0).
-  # Keep this list in step with that constraint. The gem itself is built once, in the build job.
+  # The test suite from the oldest Ruby the gem allows (required_ruby_version in the gemspec is >= 3.0)
+  # up to the current stable release. Keep the lowest entry in step with that constraint and add each
+  # new Ruby release. The gem itself is built once, in the build job.
   test:
     name: Test (Ruby ${{ matrix.ruby }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        ruby: ['3.0', '3.1', '3.2', '3.3', '3.4']
+        ruby: ['3.0', '3.1', '3.2', '3.3', '3.4', '4.0']
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
