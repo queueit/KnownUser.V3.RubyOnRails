@@ -8,6 +8,8 @@ module QueueIt
 		QUEUEIT_AJAX_HEADER_KEY = "x-queueit-ajaxpageurl"
 
 		def self.extendQueueCookie(eventId, cookieValidityMinute, cookieDomain, isCookieHttpOnly, isCookieSecure, secretKey, httpContextProvider)
+			requireHttpContextProvider("extendQueueCookie", httpContextProvider)
+
 			if(Utils.isNilOrEmpty(eventId))
 				raise KnownUserError, "eventId can not be nil or empty."
 			end
@@ -26,6 +28,8 @@ module QueueIt
 		end
 
 		def self.resolveQueueRequestByLocalConfig(targetUrl, queueitToken, queueConfig, customerId, secretKey, httpContextProvider)
+			requireHttpContextProvider("resolveQueueRequestByLocalConfig", httpContextProvider)
+
 			debugEntries = Hash.new
 			connectorDiagnostics = ConnectorDiagnostics.verify(customerId, secretKey, queueitToken)
 
@@ -46,6 +50,8 @@ module QueueIt
 		end
 
 		def self.validateRequestByIntegrationConfig(currentUrlWithoutQueueITToken, queueitToken, integrationConfigJson, customerId, secretKey, httpContextProvider)
+			requireHttpContextProvider("validateRequestByIntegrationConfig", httpContextProvider)
+
 			debugEntries = Hash.new
 			customerIntegration = Hash.new
 			connectorDiagnostics = ConnectorDiagnostics.verify(customerId, secretKey, queueitToken)
@@ -163,6 +169,8 @@ module QueueIt
 		end
 
 		def self.cancelRequestByLocalConfig(targetUrl, queueitToken, cancelConfig, customerId, secretKey, httpContextProvider)
+			requireHttpContextProvider("cancelRequestByLocalConfig", httpContextProvider)
+
 			debugEntries = Hash.new
 			connectorDiagnostics = ConnectorDiagnostics.verify(customerId, secretKey, queueitToken)
 
@@ -191,8 +199,6 @@ module QueueIt
 		def self.getRuntime
 			RUBY_VERSION.to_s
 		end
-
-		private
 
 		def self.getUserInQueueService(httpContextProvider)
 			if (httpContextProvider.userInQueueService == nil)
@@ -311,6 +317,36 @@ module QueueIt
 
 			result
 		end
+
+		# 3.3 to 3.6.x passed the Rails request as the last argument. That has the same number of arguments
+		# as the 3.8.0 call, so without this check it fails later with a NoMethodError, which a
+		# `rescue StandardError` around the connector swallows, and every visitor skips the waiting room.
+		# NotImplementedError is not a StandardError, so it stops the request instead. See the README.
+		def self.requireHttpContextProvider(methodName, httpContextProvider)
+			if(!httpContextProvider.respond_to?(:httpContext))
+				raise NotImplementedError, "QueueIt::KnownUser.#{methodName} needs a QueueIt::HttpContextProvider as its " +
+					"last argument, but got #{httpContextProvider.class}. Since 3.8.0 every call takes the provider " +
+					"last (3.3 to 3.6.x passed the Rails request). See #{UPGRADE_NOTES_URL}"
+			end
+		end
+
+		# `private` does not apply to `def self.` methods, so these are made private explicitly (as in 3.7.1).
+		# Once published, a public method is API that cannot be hidden again without a breaking change.
+		# handleQueueAction, handleCancelAction, getRealOriginalUrl and getRuntime were public in 3.7.1, but they
+		# are internal, and the first three take a different argument list in 3.8.0, so nothing can rely on them.
+		private_class_method :getUserInQueueService,
+			:isQueueAjaxCall,
+			:generateTargetUrl,
+			:convertToInt,
+			:logMoreRequestDetails,
+			:setDebugCookie,
+			:_resolveQueueRequestByLocalConfig,
+			:_cancelRequestByLocalConfig,
+			:handleQueueAction,
+			:handleCancelAction,
+			:getRealOriginalUrl,
+			:getRuntime,
+			:requireHttpContextProvider
 	end
 
 	class CookieManager

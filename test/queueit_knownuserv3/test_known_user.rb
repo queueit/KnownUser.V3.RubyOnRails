@@ -1988,5 +1988,47 @@ module QueueIt
 			assert(httpContextMock.cookieManager.cookieList.length == 0)
 			assert(userInQueueService.validateQueueRequestCalls.length > 0)
 		end
+
+		# `private` does not make `def self.` methods private. 3.7.1 had the first eight private, the next four are
+		# internal and take a different argument list in 3.8.0, so none of them may become API now.
+		def test_internalHelpers_arePrivate
+			[:getUserInQueueService, :isQueueAjaxCall, :generateTargetUrl, :convertToInt, :logMoreRequestDetails,
+				:setDebugCookie, :_resolveQueueRequestByLocalConfig, :_cancelRequestByLocalConfig,
+				:handleQueueAction, :handleCancelAction, :getRealOriginalUrl, :getRuntime,
+				:requireHttpContextProvider].each do |name|
+				assert(!KnownUser.respond_to?(name), "KnownUser.#{name} must not be public")
+				assert(KnownUser.respond_to?(name, true), "KnownUser.#{name} should still exist")
+			end
+		end
+
+		# 3.3 to 3.6.x passed the Rails request where 3.8.0 wants the provider. The argument count is the
+		# same, so the call used to fail later with a NoMethodError that a `rescue StandardError` swallows
+		# (every visitor skips the waiting room). It must stop with an error that rescue does not catch.
+		def test_entryPoints_calledWithSomethingElseThanAnHttpContextProvider_raiseNotImplementedError
+			queueConfig = QueueEventConfig.new
+			cancelConfig = CancelEventConfig.new
+			[Object.new, nil, "request"].each do |notAProvider|
+				calls = {
+					"validateRequestByIntegrationConfig" => lambda { KnownUser.validateRequestByIntegrationConfig("http://test.com", "", "{}", "c", "k", notAProvider) },
+					"resolveQueueRequestByLocalConfig" => lambda { KnownUser.resolveQueueRequestByLocalConfig("http://test.com", "", queueConfig, "c", "k", notAProvider) },
+					"cancelRequestByLocalConfig" => lambda { KnownUser.cancelRequestByLocalConfig("http://test.com", "", cancelConfig, "c", "k", notAProvider) },
+					"extendQueueCookie" => lambda { KnownUser.extendQueueCookie("e1", 20, "domain", true, true, "k", notAProvider) }
+				}
+				calls.each do |methodName, call|
+					swallowed = false
+					error = assert_raise(NotImplementedError) do
+						begin
+							call.call
+						rescue StandardError
+							swallowed = true
+						end
+					end
+					assert(!swallowed, "#{methodName} with #{notAProvider.inspect} was swallowed by rescue StandardError")
+					assert(error.message.include?("QueueIt::KnownUser.#{methodName} needs a QueueIt::HttpContextProvider"))
+					assert(error.message.include?("got #{notAProvider.class}"))
+					assert(error.message.include?("tree/3.8.0#upgrading-from-371"))
+				end
+			end
+		end
 	end
 end

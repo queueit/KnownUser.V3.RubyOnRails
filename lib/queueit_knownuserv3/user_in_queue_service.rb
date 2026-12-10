@@ -3,7 +3,7 @@ require 'cgi'
 
 module QueueIt
 	class UserInQueueService
-		SDK_VERSION_NO = "3.7.2"
+		SDK_VERSION_NO = "3.8.0"
 		SDK_VERSION = "v3-ruby-" + SDK_VERSION_NO
     
 		def initialize(userInQueueStateRepository)
@@ -39,6 +39,7 @@ module QueueIt
 				if (tokenValidationResult.nil?)
 					requestValidationResult = getQueueResult(targetUrl, config, customerId)
 				elsif (tokenValidationResult.isValid)
+					isTokenValid = true
 					requestValidationResult = getValidTokenResult(config, queueParams, secretKey)
 				else
 					requestValidationResult = getErrorResult(customerId, targetUrl, config, queueParams, tokenValidationResult.errorCode)
@@ -90,7 +91,7 @@ module QueueIt
 
 		def getErrorResult(customerId, targetUrl, config, qParams, errorCode) 
 			query = getQueryString(customerId, config.eventId, config.version, config.actionName, config.culture, config.layoutName) +
-				"&queueittoken=" + qParams.queueITToken +
+				"&queueittoken=" + Utils.urlEncode(qParams.queueITToken) +
 				"&ts=" + Time.now.getutc.tv_sec.to_s +
 				(!Utils::isNilOrEmpty(targetUrl) ? ("&t=" +  Utils.urlEncode(targetUrl)) : "")
 			
