@@ -1,5 +1,4 @@
 require 'openssl'
-require 'base64'
 require 'date'
 
 module QueueIt

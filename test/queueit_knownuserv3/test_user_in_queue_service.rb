@@ -192,6 +192,35 @@ module QueueIt
 			assert(!cookieProviderMock.expectCallAny('cancelQueueCookie'))    
 		end
 
+		# A token is untrusted input. Its characters must not be able to add parameters to the error URL.
+		def test_ValidateQueueRequest_NoCookie_TampredTokenWithAmpersand_ErrorUrlHasEncodedTokenAndOnlyOneTargetUrl
+			key = "4e1db821-a825-49da-acd0-5d376f2068db"
+			queueConfig = QueueEventConfig.new
+			queueConfig.eventId = "e1"
+			queueConfig.queueDomain = "testDomain.com"
+			queueConfig.cookieValidityMinute = 10
+			queueConfig.extendCookieValidity = true
+			queueConfig.version = 11
+			queueConfig.actionName = "QueueAction"
+			url = "http://test.test.com?b=h"
+
+			cookieProviderMock = UserInQueueStateRepositoryMockClass.new()
+			cookieProviderMock.arrayReturns['getState'].push(StateInfo.new(false, false, nil, nil, nil))
+
+			token = "e_e1~ts_9999999999~h_y&t=https://other.example/"
+
+			testObject = UserInQueueService.new(cookieProviderMock)
+			result = testObject.validateQueueRequest(url, token, queueConfig, "testCustomer", key)
+
+			assert(result.doRedirect())
+			assert(result.redirectUrl.start_with?("https://testDomain.com/error/hash/?"))
+			assert(result.redirectUrl.include?("&queueittoken=" + Utils.urlEncode(token) + "&ts="))
+			assert(!result.redirectUrl.include?("other.example/"))
+			assert(result.redirectUrl.scan("&t=").length == 1)
+			assert(result.redirectUrl.include?("&t=" + Utils.urlEncode(url)))
+			assert(!cookieProviderMock.expectCallAny('store'))
+		end
+
 		def test_ValidateQueueRequest_NoCookie_ExpiredTimeStampInToken_RedirectToErrorPageWithTimeStampError_DoNotStoreCookie
 			key = "4e1db821-a825-49da-acd0-5d376f2068db"
 			queueConfig = QueueEventConfig.new
@@ -312,6 +341,36 @@ module QueueIt
 			assert(result.redirectType == 'DirectLink')
 			assert(result.actionName == queueConfig.actionName)
 			assert(cookieProviderMock.expectCall('store', 1, ["e1",'queueId', 3, 'testDomain', false, false, 'DirectLink', key]))
+			assert(!cookieProviderMock.expectCallAny('cancelQueueCookie'))
+		end
+
+		def test_ValidateQueueRequest_ExpiredCookie_ValidToken_DoNotRedirect_StoreNewCookie_DoNotCancelCookie
+			key = "4e1db821-a825-49da-acd0-5d376f2068db"
+			queueConfig = QueueEventConfig.new
+			queueConfig.eventId = "e1"
+			queueConfig.queueDomain = "testDomain.com"
+			queueConfig.cookieValidityMinute = 10
+			queueConfig.cookieDomain = "testDomain"
+			queueConfig.isCookieHttpOnly = false
+			queueConfig.isCookieSecure = false
+			queueConfig.extendCookieValidity = true
+			queueConfig.version = 11
+			queueConfig.actionName = "QueueAction"
+			url = "http://test.test.com?b=h"
+			cookieProviderMock = UserInQueueStateRepositoryMockClass.new
+			# A queue cookie is present but no longer valid (isFound = true, isValid = false)
+			cookieProviderMock.arrayReturns['getState'].push(StateInfo.new(true, false, nil, nil, nil))
+
+			token = generateHash('e1', 'queueId',(Time.now.getutc.to_i + (3 * 60)).to_s, 'true', nil, 'queue', key)
+			testObject = UserInQueueService.new(cookieProviderMock)
+			result = testObject.validateQueueRequest(url, token, queueConfig, "testCustomer", key)
+			assert(!result.doRedirect())
+			assert(result.eventId == 'e1')
+			assert(result.queueId == 'queueId')
+			assert(result.redirectType == 'queue')
+			assert(result.actionName == queueConfig.actionName)
+			assert(cookieProviderMock.expectCall('store', 1, ["e1", 'queueId', nil, 'testDomain', false, false, 'queue', key]))
+			# The cookie stored from the valid token must not be cancelled in the same response
 			assert(!cookieProviderMock.expectCallAny('cancelQueueCookie'))
 		end
 
