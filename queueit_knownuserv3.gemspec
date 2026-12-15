@@ -30,7 +30,7 @@ Gem::Specification.new do |spec|
     queueit_knownuserv3: if you are upgrading from 3.7.1 or older, note that 3.8.0 changed the API.
     Every QueueIt::KnownUser call now takes a QueueIt::HttpContextProvider as its last argument, and
     SDKInitializer and HttpContextProvider.setHttpContext are removed.
-    See "Upgrading from 3.7.1" at https://github.com/queueit/KnownUser.V3.RubyOnRails/tree/3.8.0#upgrading-from-371
+    See "Upgrading from 3.7.1" at https://github.com/queueit/KnownUser.V3.RubyOnRails/tree/3.8.1#upgrading-from-371
   MSG
 
   spec.files         = Dir["lib/**/*.rb", "LICENSE", "README.md"]

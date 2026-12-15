@@ -1,4 +1,4 @@
-require 'cgi'
+require_relative 'cgi_escape'
 
 module QueueIt
 	class Utils

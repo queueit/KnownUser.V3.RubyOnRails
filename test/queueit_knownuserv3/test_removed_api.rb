@@ -4,7 +4,7 @@ require_relative '../../lib/queueit_knownuserv3'
 module QueueIt
 	# Code written for 3.7.1 sets the HTTP context globally. That API is gone in 3.8.0 and must fail loudly.
 	class TestRemovedApi < Test::Unit::TestCase
-		UPGRADE_NOTES_LINK = "https://github.com/queueit/KnownUser.V3.RubyOnRails/tree/3.8.0#upgrading-from-371"
+		UPGRADE_NOTES_LINK = "https://github.com/queueit/KnownUser.V3.RubyOnRails/tree/3.8.1#upgrading-from-371"
 
 		def test_SDKInitializer_setHttpContext_raisesNotImplementedErrorWithUpgradeLink
 			error = assert_raise(NotImplementedError) do

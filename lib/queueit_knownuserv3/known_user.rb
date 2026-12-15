@@ -1,4 +1,4 @@
-require 'cgi'
+require_relative 'cgi_escape'
 require 'json'
 
 module QueueIt
@@ -321,12 +321,22 @@ module QueueIt
 		# 3.3 to 3.6.x passed the Rails request as the last argument. That has the same number of arguments
 		# as the 3.8.0 call, so without this check it fails later with a NoMethodError, which a
 		# `rescue StandardError` around the connector swallows, and every visitor skips the waiting room.
+		# `HttpContextProvider.new(request)` with a raw request has the same problem one level down: the
+		# provider is right, but its context has no cookieManager.
 		# NotImplementedError is not a StandardError, so it stops the request instead. See the README.
 		def self.requireHttpContextProvider(methodName, httpContextProvider)
 			if(!httpContextProvider.respond_to?(:httpContext))
 				raise NotImplementedError, "QueueIt::KnownUser.#{methodName} needs a QueueIt::HttpContextProvider as its " +
 					"last argument, but got #{httpContextProvider.class}. Since 3.8.0 every call takes the provider " +
 					"last (3.3 to 3.6.x passed the Rails request). See #{UPGRADE_NOTES_URL}"
+			end
+
+			httpContext = httpContextProvider.httpContext
+			if(!httpContext.respond_to?(:cookieManager))
+				raise NotImplementedError, "QueueIt::KnownUser.#{methodName} needs the QueueIt::HttpContextProvider to wrap a " +
+					"QueueIt::IHttpContext such as QueueIt::RailsHttpContext, but got #{httpContext.class}. Pass " +
+					"QueueIt::HttpContextProvider.new(QueueIt::RailsHttpContext.new(request)), not the request itself. " +
+					"See #{UPGRADE_NOTES_URL}"
 			end
 		end
 

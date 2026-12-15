@@ -57,7 +57,7 @@ module QueueIt
 
 
   # Both constants are private so that nothing but the two stubs below becomes public API of the gem.
-  UPGRADE_NOTES_URL = "https://github.com/queueit/KnownUser.V3.RubyOnRails/tree/3.8.0#upgrading-from-371"
+  UPGRADE_NOTES_URL = "https://github.com/queueit/KnownUser.V3.RubyOnRails/tree/3.8.1#upgrading-from-371"
   private_constant :UPGRADE_NOTES_URL
 
   # SDKInitializer and HttpContextProvider.setHttpContext were removed in 3.8.0. They are kept as stubs only
