@@ -1,9 +1,9 @@
 require 'open-uri'
-require 'cgi'
+require_relative 'cgi_escape'
 
 module QueueIt
 	class UserInQueueService
-		SDK_VERSION_NO = "3.8.0"
+		SDK_VERSION_NO = "3.8.1"
 		SDK_VERSION = "v3-ruby-" + SDK_VERSION_NO
     
 		def initialize(userInQueueStateRepository)

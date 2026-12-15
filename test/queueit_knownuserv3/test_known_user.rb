@@ -2026,9 +2026,52 @@ module QueueIt
 					assert(!swallowed, "#{methodName} with #{notAProvider.inspect} was swallowed by rescue StandardError")
 					assert(error.message.include?("QueueIt::KnownUser.#{methodName} needs a QueueIt::HttpContextProvider"))
 					assert(error.message.include?("got #{notAProvider.class}"))
-					assert(error.message.include?("tree/3.8.0#upgrading-from-371"))
+					assert(error.message.include?("tree/3.8.1#upgrading-from-371"))
 				end
 			end
+		end
+
+		# `HttpContextProvider.new(request)` with a raw Rails request is a provider in the right place whose context
+		# has no cookieManager. That used to fail later with a NoMethodError (swallowed by `rescue StandardError`,
+		# so every visitor skips the waiting room). It must stop with a NotImplementedError that says what to pass.
+		def test_entryPoints_providerWrapsSomethingElseThanAnHttpContext_raiseNotImplementedError
+			queueConfig = QueueEventConfig.new
+			cancelConfig = CancelEventConfig.new
+			rawRequest = Struct.new(:original_url, :cookie_jar).new("http://test.com", {})
+			[rawRequest, nil, "request"].each do |notAContext|
+				provider = HttpContextProvider.new(notAContext)
+				calls = {
+					"validateRequestByIntegrationConfig" => lambda { KnownUser.validateRequestByIntegrationConfig("http://test.com", "", "{}", "c", "k", provider) },
+					"resolveQueueRequestByLocalConfig" => lambda { KnownUser.resolveQueueRequestByLocalConfig("http://test.com", "", queueConfig, "c", "k", provider) },
+					"cancelRequestByLocalConfig" => lambda { KnownUser.cancelRequestByLocalConfig("http://test.com", "", cancelConfig, "c", "k", provider) },
+					"extendQueueCookie" => lambda { KnownUser.extendQueueCookie("e1", 20, "domain", true, true, "k", provider) }
+				}
+				calls.each do |methodName, call|
+					swallowed = false
+					error = assert_raise(NotImplementedError) do
+						begin
+							call.call
+						rescue StandardError
+							swallowed = true
+						end
+					end
+					assert(!swallowed, "#{methodName} with #{notAContext.inspect} was swallowed by rescue StandardError")
+					assert(error.message.include?("QueueIt::KnownUser.#{methodName} needs the QueueIt::HttpContextProvider to wrap a QueueIt::IHttpContext"))
+					assert(error.message.include?("got #{notAContext.class}"))
+					assert(error.message.include?("QueueIt::HttpContextProvider.new(QueueIt::RailsHttpContext.new(request))"))
+					assert(error.message.include?("tree/3.8.1#upgrading-from-371"))
+				end
+			end
+		end
+
+		# The provider check must not reject a valid context. RailsHttpContext only reads the request when
+		# a method is called, so this gets past the check and stops at the first real validation.
+		def test_entryPoints_providerWrapsAnHttpContext_passesTheCheck
+			provider = HttpContextProvider.new(RailsHttpContext.new(nil))
+			error = assert_raise(KnownUserError) do
+				KnownUser.extendQueueCookie("", 20, "domain", true, true, "k", provider)
+			end
+			assert_equal("eventId can not be nil or empty.", error.message)
 		end
 	end
 end
